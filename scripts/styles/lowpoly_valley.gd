@@ -133,7 +133,7 @@ func _process(delta: float) -> void:
 		var right := Vector3(-fwd.z, 0, fwd.x)
 		dir = (right * input.x - fwd * input.y).normalized()
 	moving = dir != Vector3.ZERO
-	var speed := 7.0 if Input.is_key_pressed(KEY_SHIFT) or "--run" in OS.get_cmdline_user_args() else 3.2
+	var speed := 7.0 if Input.is_key_pressed(KEY_SHIFT) or "--run" in OS.get_cmdline_user_args() else 2.6
 	if moving:
 		var p := Vector2(hero.position.x, hero.position.z)
 		var np := p + Vector2(dir.x, dir.z) * speed * delta

@@ -1,6 +1,7 @@
 extends Node3D
 ## 低多边形旅人：尖兜帽、斗篷、长围巾、提灯木杖。全部用 flat 着色器，和山谷同一套语言。
-## 面朝 -Z。由 lowpoly_valley.gd 驱动：move(dir, speed, delta)。
+## 面朝 -Z。由 lowpoly_valley.gd 每帧调用 animate(dir, speed, delta)。
+## 每次落脚：在地形上投一个脚印贴花（Decal，自动贴合坡面），并扬起几团低多边形尘土。
 
 const Lab = preload("res://scripts/lab.gd")
 const FLAT := "res://shaders/flat.gdshader"
@@ -14,6 +15,18 @@ var cloak: MeshInstance3D
 var phase := 0.0
 var speed_now := 0.0
 var _t := 0.0
+
+const PRINT_LIFE := 9.0      # 脚印存在秒数（最后 3 秒淡出）
+const MAX_PRINTS := 90
+const HERO_LAYER := 2        # 主角与尘土所在渲染层；脚印贴花只投到第 1 层（地形）
+var _fx: Node3D              # 特效挂在山谷里（世界空间），不跟着主角走
+var _puffs: Array = []       # [mesh, 速度, 年龄, 寿命, 起始大小, 结束大小]
+var _prints: Array = []      # [decal, 年龄]
+var _last_step := 0.0
+var _puff_mesh: SphereMesh
+var _dust_mat: ShaderMaterial
+var _foot_tex: ImageTexture
+var _rng := RandomNumberGenerator.new()
 
 
 func flat(c: Color) -> ShaderMaterial:
@@ -86,6 +99,96 @@ func _ready() -> void:
 
 	for c in find_children("*", "MeshInstance3D", true, false):
 		c.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		c.layers = 1 << (HERO_LAYER - 1)
+
+	_fx = Node3D.new()
+	get_parent().add_child.call_deferred(_fx)
+	_puff_mesh = Lab.sphere(1.0, 6, 3)
+	_dust_mat = Lab.shader_mat("res://shaders/flat_fade.gdshader", {"albedo": Color("d8b68a")})
+	_foot_tex = _make_foot_texture()
+
+
+## 靴印：前掌六边形 + 后跟，硬边无抗锯齿，配合低多边形
+func _make_foot_texture() -> ImageTexture:
+	var w := 32
+	var hgt := 64
+	var img := Image.create(w, hgt, false, Image.FORMAT_RGBA8)
+	img.fill(Color(1, 1, 1, 0))
+	var sole := PackedVector2Array([Vector2(16, 2), Vector2(27, 9), Vector2(28, 30), Vector2(22, 40),
+			Vector2(10, 40), Vector2(4, 30), Vector2(5, 9)])
+	var heel := PackedVector2Array([Vector2(9, 45), Vector2(23, 45), Vector2(25, 54), Vector2(20, 62),
+			Vector2(12, 62), Vector2(7, 54)])
+	for y in hgt:
+		for x in w:
+			var p := Vector2(x + 0.5, y + 0.5)
+			if Geometry2D.is_point_in_polygon(p, sole) or Geometry2D.is_point_in_polygon(p, heel):
+				img.set_pixel(x, y, Color(1, 1, 1, 1))
+	return ImageTexture.create_from_image(img)
+
+
+func _step(hip: Node3D, moving: float) -> void:
+	if not _fx.is_inside_tree():
+		return
+	var foot := hip.global_transform * Vector3(0, -0.34, -0.03)
+	# 脚印
+	var d := Decal.new()
+	d.texture_albedo = _foot_tex
+	d.size = Vector3(0.17, 0.8, 0.3) * scale.x
+	d.modulate = Color(0.16, 0.11, 0.08, 0.75)
+	d.albedo_mix = 1.0
+	d.upper_fade = 0.2
+	d.lower_fade = 0.2
+	d.cull_mask = 1
+	d.position = foot + Vector3(0, 0.15, 0)
+	d.rotation.y = rotation.y
+	_fx.add_child(d)
+	_prints.append([d, 0.0])
+	if _prints.size() > MAX_PRINTS:
+		_prints.pop_front()[0].queue_free()
+	# 扬尘：走路两三团，跑起来更多更大、向后甩
+	var back := global_basis.z.normalized()
+	for i in 3 + int(moving * 6.0):
+		var m := MeshInstance3D.new()
+		m.mesh = _puff_mesh
+		m.material_override = _dust_mat
+		m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		m.layers = 1 << (HERO_LAYER - 1)
+		m.rotation = Vector3(_rng.randf() * TAU, _rng.randf() * TAU, 0)
+		m.position = foot + Vector3(_rng.randf_range(-0.08, 0.08), 0.03, _rng.randf_range(-0.08, 0.08))
+		m.scale = Vector3.ONE * 0.04
+		var spread := Vector3(_rng.randf_range(-1, 1), 0, _rng.randf_range(-1, 1)) * 0.7
+		var vel := spread + back * moving * _rng.randf_range(0.6, 1.6) + Vector3.UP * _rng.randf_range(0.3, 0.8)
+		_fx.add_child(m)
+		_puffs.append([m, vel, 0.0, _rng.randf_range(0.35, 0.6 + moving * 0.25), 0.025,
+				_rng.randf_range(0.05, 0.09) + moving * 0.05])
+
+
+func _update_fx(delta: float) -> void:
+	for i in range(_puffs.size() - 1, -1, -1):
+		var p: Array = _puffs[i]
+		p[2] += delta
+		var t: float = p[2] / p[3]
+		if t >= 1.0:
+			p[0].queue_free()
+			_puffs.remove_at(i)
+			continue
+		p[1] *= exp(-3.5 * delta)
+		p[0].position += p[1] * delta
+		p[0].scale = Vector3.ONE * lerpf(p[4], p[5], 1.0 - pow(1.0 - t, 3.0))
+		p[0].set_instance_shader_parameter("fade", (1.0 - t) * (1.0 - t) * 0.85)
+	for i in range(_prints.size() - 1, -1, -1):
+		var f: Array = _prints[i]
+		f[1] += delta
+		if f[1] >= PRINT_LIFE:
+			f[0].queue_free()
+			_prints.remove_at(i)
+			continue
+		f[0].modulate.a = 0.75 * clampf((PRINT_LIFE - f[1]) / 3.0, 0.0, 1.0)
+
+
+func _exit_tree() -> void:
+	if is_instance_valid(_fx):
+		_fx.queue_free()
 
 
 ## dir: 世界空间水平方向（可为零）；speed: 目标速度
@@ -96,8 +199,17 @@ func animate(dir: Vector3, speed: float, delta: float) -> void:
 		var yaw := atan2(dir.x, dir.z) + PI
 		rotation.y = lerp_angle(rotation.y, yaw, 1.0 - exp(-12.0 * delta))
 	var moving := speed_now / 7.0            # 0 静止 … 1 全速跑
-	phase += delta * (2.0 + speed_now * 2.4)
+	# 步伐按走过的距离推进：一个周期（两步）= 两倍步幅，脚印间距就和腿长匹配
+	var stride := lerpf(0.45, 0.85, clampf(moving, 0.0, 1.0))
+	phase += delta * speed_now * PI / stride
 	var swing := sin(phase) * clampf(moving * 1.6, 0.0, 0.9)
+	# 落脚 = 摆腿到最前（sin 取极值，即 cos 过零）；sin>0 时左腿在前
+	var c := signf(cos(phase))
+	if c != _last_step:
+		_last_step = c
+		if moving > 0.12:
+			_step(leg_l if sin(phase) > 0.0 else leg_r, moving)
+	_update_fx(delta)
 	leg_l.rotation.x = swing
 	leg_r.rotation.x = -swing
 	var breathe := sin(_t * 2.0) * 0.012
