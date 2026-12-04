@@ -8,7 +8,7 @@ const STYLES := [
 	{"script": "res://scripts/styles/lowpoly_valley.gd", "name": "02  低多边形 · 黄昏山谷",
 		"desc": "逐三角形顶点色的平直着色地形、程序化山谷、导数法线水面、雾与太阳散射\nWASD 走动 · Shift 奔跑 · 提灯旅人"},
 	{"script": "res://scripts/styles/wind_meadow.gd", "name": "03  风吹草地",
-		"desc": "MultiMesh 数万根草叶；顶点着色器阵风波 + 草尖亮色 + 背光透射"},
+		"desc": "MultiMesh 数万根草叶；顶点着色器阵风波 + 草尖亮色 + 背光透射\nWASD 走动 · Shift 奔跑 · 旅人走过会把草踩倒，几秒后慢慢立起"},
 	{"script": "res://scripts/styles/neon_grid.gd", "name": "04  霓虹 · 合成波",
 		"desc": "HDR 自发光 + 辉光 + 体积雾 + 屏幕空间反射地面 + 程序化落日"},
 ]
@@ -28,6 +28,7 @@ var shots_dir := ""
 var only_style := -1
 var shot_dist := 0.0
 var shot_yaw := INF
+var shot_elev := INF
 
 
 func _ready() -> void:
@@ -38,6 +39,8 @@ func _ready() -> void:
 			only_style = int(a.substr(8)) - 1
 		elif a.begins_with("--dist="):
 			shot_dist = float(a.substr(7))
+		elif a.begins_with("--elev="):
+			shot_elev = float(a.substr(7))
 		elif a.begins_with("--yaw="):
 			shot_yaw = float(a.substr(6))
 	cam = Camera3D.new()
@@ -121,6 +124,8 @@ func _run_shots() -> void:
 			dist = shot_dist
 		if shot_yaw != INF:
 			yaw = shot_yaw
+		if shot_elev != INF:
+			elev = shot_elev
 		await get_tree().create_timer(3.0).timeout
 		await RenderingServer.frame_post_draw
 		var p := shots_dir.path_join("%02d.png" % (i + 1))

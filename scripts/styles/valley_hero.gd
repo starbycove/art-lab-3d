@@ -1,6 +1,7 @@
 extends Node3D
 ## 低多边形旅人：尖兜帽、斗篷、长围巾、提灯木杖。全部用 flat 着色器，和山谷同一套语言。
-## 面朝 -Z。由 lowpoly_valley.gd 每帧调用 animate(dir, speed, delta)。
+## 面朝 -Z。场景每帧调用 drive()（读 WASD、移动、碰撞）；它内部再调 animate()。
+## 场景可在 add_child 前设置 footprints / dust_color。
 ## 每次落脚：在地形上投一个脚印贴花（Decal，自动贴合坡面），并扬起几团低多边形尘土。
 
 const Lab = preload("res://scripts/lab.gd")
@@ -15,6 +16,11 @@ var cloak: MeshInstance3D
 var phase := 0.0
 var speed_now := 0.0
 var _t := 0.0
+
+var footprints := true                 # 草地里脚印会被草挡住，那边改用"踩倒草"
+var dust_color := Color("d8b68a")
+const WALK_SPEED := 2.6
+const RUN_SPEED := 7.0
 
 const PRINT_LIFE := 9.0      # 脚印存在秒数（最后 3 秒淡出）
 const MAX_PRINTS := 90
@@ -104,7 +110,7 @@ func _ready() -> void:
 	_fx = Node3D.new()
 	get_parent().add_child.call_deferred(_fx)
 	_puff_mesh = Lab.sphere(1.0, 6, 3)
-	_dust_mat = Lab.shader_mat("res://shaders/flat_fade.gdshader", {"albedo": Color("d8b68a")})
+	_dust_mat = Lab.shader_mat("res://shaders/flat_fade.gdshader", {"albedo": dust_color})
 	_foot_tex = _make_foot_texture()
 
 
@@ -130,7 +136,12 @@ func _step(hip: Node3D, moving: float) -> void:
 	if not _fx.is_inside_tree():
 		return
 	var foot := hip.global_transform * Vector3(0, -0.34, -0.03)
-	# 脚印
+	if footprints:
+		_footprint(foot)
+	_dust(foot, moving)
+
+
+func _footprint(foot: Vector3) -> void:
 	var d := Decal.new()
 	d.texture_albedo = _foot_tex
 	d.size = Vector3(0.17, 0.8, 0.3) * scale.x
@@ -145,7 +156,10 @@ func _step(hip: Node3D, moving: float) -> void:
 	_prints.append([d, 0.0])
 	if _prints.size() > MAX_PRINTS:
 		_prints.pop_front()[0].queue_free()
-	# 扬尘：走路两三团，跑起来更多更大、向后甩
+
+
+## 扬尘：走路两三团，跑起来更多更大、向后甩
+func _dust(foot: Vector3, moving: float) -> void:
 	var back := global_basis.z.normalized()
 	for i in 3 + int(moving * 6.0):
 		var m := MeshInstance3D.new()
@@ -189,6 +203,41 @@ func _update_fx(delta: float) -> void:
 func _exit_tree() -> void:
 	if is_instance_valid(_fx):
 		_fx.queue_free()
+
+
+## 读 WASD（相对镜头），移动并处理碰撞，返回这一帧是否在走。
+## ground(x, z) -> 地面高度；can_stand(Vector2, h) -> 能否站上去；obstacles: [[Vector2 圆心, 半径], ...]
+func drive(delta: float, ground: Callable, can_stand: Callable, obstacles: Array) -> bool:
+	var args := OS.get_cmdline_user_args()
+	var input := Vector2(
+		float(Input.is_key_pressed(KEY_D)) - float(Input.is_key_pressed(KEY_A)),
+		float(Input.is_key_pressed(KEY_S)) - float(Input.is_key_pressed(KEY_W)))
+	if "--walk" in args or "--run" in args:
+		input = Vector2(0.4, -1.0)
+	var dir := Vector3.ZERO
+	var cam3d := get_viewport().get_camera_3d()
+	if input.length() > 0.0 and cam3d:
+		var fwd := -cam3d.global_basis.z
+		fwd.y = 0
+		fwd = fwd.normalized()
+		var right := Vector3(-fwd.z, 0, fwd.x)
+		dir = (right * input.x - fwd * input.y).normalized()
+	var speed := RUN_SPEED if Input.is_key_pressed(KEY_SHIFT) or "--run" in args else WALK_SPEED
+	var p := Vector2(position.x, position.z)
+	if dir != Vector3.ZERO:
+		var np := p + Vector2(dir.x, dir.z) * speed * delta
+		for o in obstacles:           # 推出碰撞圆
+			var d: Vector2 = np - o[0]
+			if d.length() < o[1]:
+				np = o[0] + d.normalized() * o[1]
+		var nh: float = ground.call(np.x, np.y)
+		var slope := (nh - float(ground.call(p.x, p.y))) / maxf(p.distance_to(np), 0.001)
+		if slope < 1.6 and can_stand.call(np, nh):
+			position = Vector3(np.x, nh, np.y)
+	else:
+		position.y = ground.call(p.x, p.y)
+	animate(dir, speed, delta)
+	return dir != Vector3.ZERO
 
 
 ## dir: 世界空间水平方向（可为零）；speed: 目标速度

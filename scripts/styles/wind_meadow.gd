@@ -5,7 +5,15 @@ const Lab = preload("res://scripts/lab.gd")
 const RADIUS := 36.0
 const BLADES := 130000
 
-var cam := {"target": Vector3(0, 1.6, 0), "dist": 15.0, "elev": 0.16, "yaw": 0.4}
+var cam := {"target": Vector3(0, 1.6, 0), "dist": 9.0, "elev": 0.45, "yaw": 0.4}
+var hero: Node3D
+var obstacles: Array = []    # [Vector2 圆心, 半径]
+var moving := false
+var grass_mat: ShaderMaterial
+const TRAIL := 48            # 踩倒草的记忆点数（与 grass.gdshader 的数组长度一致）
+var trail: Array = []        # [Vector2 位置, 年龄]
+var _trail_timer := 0.0
+const TRAIL_LIFE := 7.0
 
 
 func _ready() -> void:
@@ -43,6 +51,7 @@ func _ready() -> void:
 	_grass()
 	_flowers()
 	_tree(Vector3(-3.0, 0, -2.0))
+	obstacles.append([Vector2(-3.0, -2.0), 0.75])
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 5
 	for i in 7:
@@ -51,6 +60,51 @@ func _ready() -> void:
 		var sc := rng.randf_range(0.4, 1.1)
 		Lab.mi(self, Lab.sphere(1.0, 20, 10), Lab.std_mat(Color("6f6c66"), 0.9),
 				Vector3(cos(a) * d, 0.1, sin(a) * d), Vector3(0, a, 0.1), Vector3(sc * 1.4, sc * 0.7, sc))
+		obstacles.append([Vector2(cos(a) * d, sin(a) * d), sc * 1.3 + 0.2])
+
+	hero = preload("res://scripts/styles/valley_hero.gd").new()
+	hero.footprints = false                 # 脚印会被草盖住，改成踩倒草
+	hero.dust_color = Color("e4e8a8")       # 扬起的是花粉草屑
+	hero.position = Vector3(3.5, 0, 5.0)
+	hero.rotation.y = 0.4 + PI
+	add_child(hero)
+	cam.target = hero.position + Vector3(0, 1.0, 0)
+
+
+func follow_target() -> Vector3:
+	return hero.global_position + Vector3(0, 1.0, 0)
+
+
+func is_busy() -> bool:
+	return moving
+
+
+func _ground(_x: float, _z: float) -> float:
+	return 0.0
+
+
+func _can_stand(np: Vector2, _h: float) -> bool:
+	return np.length() < RADIUS - 2.0
+
+
+func _process(delta: float) -> void:
+	moving = hero.drive(delta, _ground, _can_stand, obstacles)
+	var p := Vector2(hero.position.x, hero.position.z)
+	# 每走一小段记一个点；草在这些点附近被压倒，随时间慢慢立回来
+	_trail_timer -= delta
+	if moving and _trail_timer <= 0.0:
+		_trail_timer = 0.12
+		trail.append([p, 0.0])
+		if trail.size() > TRAIL - 1:
+			trail.pop_front()
+	var arr := PackedVector4Array()
+	arr.resize(TRAIL)
+	arr[0] = Vector4(p.x, 0.0, p.y, 1.0)     # 0 号 = 旅人当前位置，推开力最强
+	for i in trail.size():
+		trail[i][1] += delta
+		var k := clampf(1.0 - trail[i][1] / TRAIL_LIFE, 0.0, 1.0)
+		arr[i + 1] = Vector4(trail[i][0].x, 0.0, trail[i][0].y, k * k * 0.8)
+	grass_mat.set_shader_parameter("trail", arr)
 
 
 func _blade_mesh() -> ArrayMesh:
@@ -105,7 +159,8 @@ func _grass() -> void:
 		mm.set_instance_custom_data(i, Color(rng.randf() * rng.randf(), 0, 0, 0))
 	var inst := MultiMeshInstance3D.new()
 	inst.multimesh = mm
-	inst.material_override = Lab.shader_mat("res://shaders/grass.gdshader")
+	grass_mat = Lab.shader_mat("res://shaders/grass.gdshader")
+	inst.material_override = grass_mat
 	inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(inst)
 

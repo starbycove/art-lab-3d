@@ -119,37 +119,12 @@ func is_busy() -> bool:
 
 
 func _process(delta: float) -> void:
-	var input := Vector2(
-		float(Input.is_key_pressed(KEY_D)) - float(Input.is_key_pressed(KEY_A)),
-		float(Input.is_key_pressed(KEY_S)) - float(Input.is_key_pressed(KEY_W)))
-	if "--walk" in OS.get_cmdline_user_args() or "--run" in OS.get_cmdline_user_args():
-		input = Vector2(0.4, -1.0)
-	var dir := Vector3.ZERO
-	var cam3d := get_viewport().get_camera_3d()
-	if input.length() > 0.0 and cam3d:
-		var fwd := -cam3d.global_basis.z
-		fwd.y = 0
-		fwd = fwd.normalized()
-		var right := Vector3(-fwd.z, 0, fwd.x)
-		dir = (right * input.x - fwd * input.y).normalized()
-	moving = dir != Vector3.ZERO
-	var speed := 7.0 if Input.is_key_pressed(KEY_SHIFT) or "--run" in OS.get_cmdline_user_args() else 2.6
-	if moving:
-		var p := Vector2(hero.position.x, hero.position.z)
-		var np := p + Vector2(dir.x, dir.z) * speed * delta
-		# 绕开树干：推出碰撞圆
-		for t in trees:
-			var d: Vector2 = np - t[0]
-			if d.length() < t[1]:
-				np = t[0] + d.normalized() * t[1]
-		var nh := height(np.x, np.y)
-		# 不下水、不爬陡坡、不出山谷
-		var slope := (nh - height(p.x, p.y)) / maxf(p.distance_to(np), 0.001)
-		if nh > 0.05 and slope < 1.6 and np.length() < 55.0:
-			hero.position = Vector3(np.x, nh, np.y)
-	else:
-		hero.position.y = height(hero.position.x, hero.position.z)
-	hero.animate(dir, speed, delta)
+	moving = hero.drive(delta, height, _can_stand, trees)
+
+
+## 不下水、不出山谷（陡坡由 drive 判断）
+func _can_stand(np: Vector2, nh: float) -> bool:
+	return nh > 0.05 and np.length() < 55.0
 
 
 func _tree(p: Vector3, s: float, rng: RandomNumberGenerator) -> void:
